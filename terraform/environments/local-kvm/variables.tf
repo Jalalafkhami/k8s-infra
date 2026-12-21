@@ -12,7 +12,7 @@ variable "cluster_name" {
 
 variable "network_cidr" {
   type    = string
-  default = "192.168.100.0/24"
+  default = "192.168.110.0/24"
 }
 
 variable "pool_path" {

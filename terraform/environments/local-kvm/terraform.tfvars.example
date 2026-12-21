@@ -1,0 +1,7 @@
+# cp terraform.tfvars.example terraform.tfvars  and adjust
+# Example: smaller cluster for a laptop with 8 GiB RAM
+# nodes = {
+#   "k8s-master-1" = { role = "master", vcpu = 2, memory = 3072, disk_gb = 25, host_number = 10 }
+#   "k8s-worker-1" = { role = "worker", vcpu = 2, memory = 2560, disk_gb = 25, host_number = 21 }
+# }
+cluster_name = "k8s-lab"

@@ -1,0 +1,64 @@
+---
+- name: Download Tigera operator manifest
+  ansible.builtin.get_url:
+    url: "https://raw.githubusercontent.com/projectcalico/calico/{{ calico_version }}/manifests/tigera-operator.yaml"
+    dest: /etc/kubernetes/tigera-operator.yaml
+    mode: "0644"
+  environment: "{{ proxy_env }}"
+  register: tigera_manifest
+  retries: 3
+  delay: 10
+  until: tigera_manifest is succeeded
+
+- name: Check whether the operator is installed
+  ansible.builtin.command: kubectl get deployment tigera-operator -n tigera-operator
+  environment:
+    KUBECONFIG: "{{ kubeconfig_remote }}"
+  register: operator_check
+  changed_when: false
+  failed_when: false
+
+- name: Install the Tigera operator (server-side apply, CRDs are large)
+  ansible.builtin.command: kubectl apply --server-side -f /etc/kubernetes/tigera-operator.yaml
+  environment:
+    KUBECONFIG: "{{ kubeconfig_remote }}"
+  when: operator_check.rc != 0
+  changed_when: true
+
+- name: Wait for the operator to register the Installation CRD
+  ansible.builtin.command: kubectl get crd installations.operator.tigera.io
+  environment:
+    KUBECONFIG: "{{ kubeconfig_remote }}"
+  register: crd_check
+  changed_when: false
+  retries: 30
+  delay: 10
+  until: crd_check.rc == 0
+
+- name: Wait until the CRD is Established
+  ansible.builtin.command: >-
+    kubectl wait --for=condition=Established crd/installations.operator.tigera.io --timeout=120s
+  environment:
+    KUBECONFIG: "{{ kubeconfig_remote }}"
+  changed_when: false
+
+- name: Render Calico Installation resource
+  ansible.builtin.template:
+    src: calico-installation.yaml.j2
+    dest: /etc/kubernetes/calico-installation.yaml
+    mode: "0644"
+
+- name: Check whether the Installation exists
+  ansible.builtin.command: kubectl get installation default
+  environment:
+    KUBECONFIG: "{{ kubeconfig_remote }}"
+  register: installation_check
+  changed_when: false
+  failed_when: false
+
+- name: Apply the Calico Installation
+  ansible.builtin.command: kubectl apply -f /etc/kubernetes/calico-installation.yaml
+  environment:
+    KUBECONFIG: "{{ kubeconfig_remote }}"
+  when: installation_check.rc != 0
+  changed_when: true

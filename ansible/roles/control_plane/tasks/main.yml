@@ -1,0 +1,56 @@
+---
+- name: Render kubeadm config
+  ansible.builtin.template:
+    src: kubeadm-config.yaml.j2
+    dest: /etc/kubernetes/kubeadm-config.yaml
+    mode: "0600"
+
+- name: Check whether the cluster is already initialised
+  ansible.builtin.stat:
+    path: "{{ kubeconfig_remote }}"
+  register: admin_conf
+
+- name: Pre-pull control plane images
+  ansible.builtin.command: kubeadm config images pull --config /etc/kubernetes/kubeadm-config.yaml
+  when: not admin_conf.stat.exists
+  changed_when: true
+  register: images_pull
+  retries: 3
+  delay: 15
+  until: images_pull is succeeded
+
+- name: Initialise the control plane
+  ansible.builtin.command: kubeadm init --config /etc/kubernetes/kubeadm-config.yaml
+  args:
+    creates: "{{ kubeconfig_remote }}"
+
+- name: Create ~/.kube for the SSH user
+  ansible.builtin.file:
+    path: "/home/{{ ansible_user }}/.kube"
+    state: directory
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: "0750"
+
+- name: Copy admin kubeconfig for the SSH user
+  ansible.builtin.copy:
+    src: "{{ kubeconfig_remote }}"
+    dest: "/home/{{ ansible_user }}/.kube/config"
+    remote_src: true
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: "0600"
+
+- name: Wait for the API server to be ready
+  ansible.builtin.command: kubectl --kubeconfig {{ kubeconfig_remote }} get --raw /readyz
+  register: readyz
+  changed_when: false
+  retries: 30
+  delay: 10
+  until: readyz.rc == 0
+
+- name: Fetch kubeconfig to the controller (git-ignored ./kubeconfig/)
+  ansible.builtin.fetch:
+    src: "{{ kubeconfig_remote }}"
+    dest: "{{ kubeconfig_local }}"
+    flat: true

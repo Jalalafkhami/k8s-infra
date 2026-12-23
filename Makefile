@@ -39,3 +39,10 @@ inventory: ## Show generated Ansible inventory
 
 ssh-master: ## SSH into the control-plane node
 	ssh -i $(SSH_KEY) -o StrictHostKeyChecking=no ubuntu@$$(terraform -chdir=$(TF_DIR) output -json nodes | jq -r 'to_entries[] | select(.value.role=="master") | .value.ip' | head -1)
+
+.PHONY: ping cluster up
+ping: ## Ansible ping all nodes
+	cd ansible && ansible all -m ping
+cluster: ## Bootstrap Kubernetes with Ansible
+	cd ansible && ansible-playbook playbooks/site.yml
+up: apply cluster ## Terraform + Ansible end to end

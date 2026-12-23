@@ -1,0 +1,7 @@
+---
+profile: production
+exclude_paths:
+  - .cache/
+skip_list:
+  # kubeadm_version / pause_image are facts shared across roles on purpose
+  - var-naming[no-role-prefix]

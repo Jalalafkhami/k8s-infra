@@ -1,0 +1,95 @@
+---
+- name: Install containerd
+  ansible.builtin.apt:
+    name: containerd
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  register: containerd_pkg
+  retries: 3
+  delay: 10
+  until: containerd_pkg is succeeded
+
+- name: Create /etc/containerd
+  ansible.builtin.file:
+    path: /etc/containerd
+    state: directory
+    mode: "0755"
+
+- name: Check whether config.toml is a full default config
+  ansible.builtin.command: grep -q SystemdCgroup /etc/containerd/config.toml
+  register: containerd_cfg_check
+  changed_when: false
+  failed_when: false
+
+- name: Generate default containerd config
+  ansible.builtin.shell: containerd config default > /etc/containerd/config.toml
+  when: containerd_cfg_check.rc != 0
+  changed_when: true
+  notify: Restart containerd
+
+- name: Use the systemd cgroup driver
+  ansible.builtin.lineinfile:
+    path: /etc/containerd/config.toml
+    regexp: '^(\s*)SystemdCgroup\s*='
+    line: '\1SystemdCgroup = true'
+    backrefs: true
+  notify: Restart containerd
+
+- name: Align the sandbox (pause) image with kubeadm (containerd 2.x)
+  ansible.builtin.lineinfile:
+    path: /etc/containerd/config.toml
+    regexp: '^(\s*)sandbox\s*='
+    line: "\\1sandbox = '{{ pause_image }}'"
+    backrefs: true
+  notify: Restart containerd
+
+- name: Align the sandbox (pause) image with kubeadm (containerd 1.x)
+  ansible.builtin.lineinfile:
+    path: /etc/containerd/config.toml
+    regexp: '^(\s*)sandbox_image\s*='
+    line: '\1sandbox_image = "{{ pause_image }}"'
+    backrefs: true
+  notify: Restart containerd
+
+- name: Verify the pause image is set in containerd config
+  ansible.builtin.command: grep -F "{{ pause_image }}" /etc/containerd/config.toml
+  changed_when: false
+
+- name: Create systemd drop-in directory for proxy
+  ansible.builtin.file:
+    path: /etc/systemd/system/containerd.service.d
+    state: directory
+    mode: "0755"
+  when: http_proxy_url | length > 0
+
+- name: Configure containerd proxy
+  ansible.builtin.template:
+    src: http-proxy.conf.j2
+    dest: /etc/systemd/system/containerd.service.d/http-proxy.conf
+    mode: "0644"
+  when: http_proxy_url | length > 0
+  notify: Restart containerd (daemon-reload)
+
+- name: Remove containerd proxy drop-in when no proxy is set
+  ansible.builtin.file:
+    path: /etc/systemd/system/containerd.service.d/http-proxy.conf
+    state: absent
+  when: http_proxy_url | length == 0
+  notify: Restart containerd (daemon-reload)
+
+- name: Point crictl at containerd
+  ansible.builtin.copy:
+    dest: /etc/crictl.yaml
+    mode: "0644"
+    content: |
+      runtime-endpoint: unix:///run/containerd/containerd.sock
+
+- name: Apply pending containerd changes now
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start containerd
+  ansible.builtin.service:
+    name: containerd
+    state: started
+    enabled: true

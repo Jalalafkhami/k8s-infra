@@ -1,0 +1,27 @@
+---
+# ---- Cluster ----
+cluster_name: k8s-lab
+# Kubernetes minor version (pkgs.k8s.io channel). Check https://kubernetes.io/releases/
+kubernetes_minor: "1.37"
+kubernetes_apt_version: "{{ kubernetes_minor }}.*"
+
+node_cidr: 192.168.110.0/24
+pod_cidr: 10.244.0.0/16      # must NOT overlap node_cidr (Calico's default 192.168.0.0/16 would)
+service_cidr: 10.96.0.0/12
+
+# ---- CNI ----
+calico_version: v3.32.2
+
+# ---- Proxy (optional) ----
+# Leave empty when the VMs have direct internet access.
+# Set in group_vars/all/local.yml (git-ignored), e.g. http://192.168.110.1:2090
+http_proxy_url: ""
+no_proxy: "localhost,127.0.0.1,{{ node_cidr }},{{ pod_cidr }},{{ service_cidr }},.svc,.cluster.local"
+proxy_env: >-
+  {{ {'http_proxy': http_proxy_url, 'https_proxy': http_proxy_url,
+      'HTTP_PROXY': http_proxy_url, 'HTTPS_PROXY': http_proxy_url,
+      'no_proxy': no_proxy, 'NO_PROXY': no_proxy}
+     if http_proxy_url | length > 0 else {} }}
+
+kubeconfig_remote: /etc/kubernetes/admin.conf
+kubeconfig_local: "{{ inventory_dir }}/../../kubeconfig/admin.conf"

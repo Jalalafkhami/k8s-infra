@@ -1,0 +1,70 @@
+---
+- name: Create apt keyrings directory
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: "0755"
+
+- name: Download Kubernetes apt signing key
+  ansible.builtin.get_url:
+    url: "https://pkgs.k8s.io/core:/stable:/v{{ kubernetes_minor }}/deb/Release.key"
+    dest: /etc/apt/keyrings/kubernetes-apt-keyring.asc
+    mode: "0644"
+  environment: "{{ proxy_env }}"
+  register: k8s_key
+  retries: 3
+  delay: 10
+  until: k8s_key is succeeded
+
+- name: Add Kubernetes apt repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/kubernetes.list
+    mode: "0644"
+    content: >
+      deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.asc]
+      https://pkgs.k8s.io/core:/stable:/v{{ kubernetes_minor }}/deb/ /
+  register: k8s_repo
+
+- name: Install kubelet, kubeadm, kubectl (pinned minor version)
+  ansible.builtin.apt:
+    name:
+      - "kubelet={{ kubernetes_apt_version }}"
+      - "kubeadm={{ kubernetes_apt_version }}"
+      - "kubectl={{ kubernetes_apt_version }}"
+    state: present
+    update_cache: "{{ k8s_repo is changed }}"
+    allow_change_held_packages: true
+  register: k8s_pkgs
+  retries: 3
+  delay: 10
+  until: k8s_pkgs is succeeded
+
+- name: Hold Kubernetes packages
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  loop: [kubelet, kubeadm, kubectl]
+
+- name: Enable kubelet (it waits for kubeadm until the node is initialised)
+  ansible.builtin.service:
+    name: kubelet
+    enabled: true
+
+- name: Get installed kubeadm version
+  ansible.builtin.command: kubeadm version -o short
+  register: kubeadm_version_out
+  changed_when: false
+
+- name: Get the pause image this kubeadm version expects
+  ansible.builtin.shell: >-
+    set -o pipefail;
+    kubeadm config images list --kubernetes-version {{ kubeadm_version_out.stdout }} | grep '/pause:'
+  args:
+    executable: /bin/bash
+  register: pause_image_out
+  changed_when: false
+
+- name: Set version facts
+  ansible.builtin.set_fact:
+    kubeadm_version: "{{ kubeadm_version_out.stdout }}"
+    pause_image: "{{ pause_image_out.stdout | trim }}"
